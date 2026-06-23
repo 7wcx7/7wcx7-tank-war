@@ -1,0 +1,577 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>7wcx7-tank-war</title>
+    <style>
+        * { margin: 0; padding: 0; }
+        body {
+            background: #1a1a2e;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            min-height: 100vh;
+            font-family: monospace;
+        }
+        .game-container {
+            background: #16213e;
+            padding: 20px;
+            border-radius: 16px;
+            box-shadow: 0 10px 30px rgba(0,0,0,0.6);
+        }
+        canvas {
+            display: block;
+            margin: 0 auto;
+            border-radius: 8px;
+            background: #2d2d44;
+            image-rendering: pixelated;
+            width: 320px;
+            height: 352px;
+        }
+        .info {
+            color: #ccc;
+            padding: 10px 0 0 0;
+            display: flex;
+            justify-content: space-between;
+            font-size: 14px;
+        }
+        .info span {
+            background: #0f3460;
+            padding: 4px 12px;
+            border-radius: 20px;
+            color: #f5c842;
+        }
+        kbd {
+            background: #0f3460;
+            padding: 2px 8px;
+            border-radius: 4px;
+            color: #f5c842;
+            border: 1px solid #2a4a7f;
+        }
+        @media (max-width: 400px) {
+            .game-container { padding: 10px; }
+            canvas { width: 100%; height: auto; aspect-ratio: 320/352; }
+            .info { font-size: 12px; flex-wrap: wrap; gap: 6px; }
+        }
+    </style>
+</head>
+<body>
+<div class="game-container">
+    <canvas id="canvas" width="320" height="352"></canvas>
+    <div class="info">
+        <span id="healthDisplay">❤️ 3</span>
+        <span id="levelDisplay">等级 1</span>
+        <span id="enemyDisplay">👾 5</span>
+        <span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> <kbd>␣</kbd></span>
+    </div>
+</div>
+<script>
+// ============================================================
+// 7wcx7-tank-war  HTML版 (保持原逻辑)
+// ============================================================
+
+const canvas = document.getElementById('canvas');
+const ctx = canvas.getContext('2d');
+const healthDisplay = document.getElementById('healthDisplay');
+const levelDisplay = document.getElementById('levelDisplay');
+const enemyDisplay = document.getElementById('enemyDisplay');
+
+// ---- 常量 ----
+const COLS = 20;
+const ROWS = 22;
+const SIZE = 16;
+const FPS = 10;
+
+// ---- Game类 ----
+const Game = {
+    World_list: Array.from({ length: 22 }, () => Array(20).fill(0)),
+    player_health: 3,
+    enemy_quantity: 5,
+    tank_model_forward: [[0,1,0],[1,1,1],[1,1,1]],
+    tank_model_left:   [[0,1,1],[1,1,1],[0,1,1]],
+    tank_model_right:  [[1,1,0],[1,1,1],[1,1,0]],
+    tank_model_back:   [[1,1,1],[1,1,1],[0,1,0]],
+    enemy_tank_model_forward: [[0,2,0],[2,2,2],[2,0,2]],
+    enemy_tank_model_left:    [[0,2,2],[2,2,0],[0,2,2]],
+    enemy_tank_model_right:   [[2,2,0],[0,2,2],[2,2,0]],
+    enemy_tank_model_back:    [[2,0,2],[2,2,2],[0,2,0]],
+    player_y_F: false,
+    player_y_T: false,
+    player_x_F: false,
+    player_x_T: false,
+    player_direction: 'forward',
+    player_x: 0,
+    player_y: 0,
+    tank_old_x: 0,
+    tank_old_y: 0,
+    player_speed: 8,
+    bullet: [],
+    enemy: [],
+    level: 1,
+    FPS: 10
+};
+
+// ---- 渲染 ----
+function rendering() {
+    for (let r = 0; r < ROWS; r++) {
+        for (let c = 0; c < COLS; c++) {
+            const val = Game.World_list[r][c];
+            const x = c * SIZE;
+            const y = r * SIZE;
+            if (val === 0) {
+                ctx.fillStyle = '#3a3a5a';
+                ctx.fillRect(x, y, SIZE, SIZE);
+            } else if (val === 1) {
+                ctx.fillStyle = '#4CAF50';
+                ctx.fillRect(x+1, y+1, SIZE-2, SIZE-2);
+                ctx.fillStyle = '#2E7D32';
+                ctx.fillRect(x+4, y+4, SIZE-8, SIZE-8);
+            } else if (val === 2) {
+                ctx.fillStyle = '#e74c3c';
+                ctx.fillRect(x+1, y+1, SIZE-2, SIZE-2);
+                ctx.fillStyle = '#a93226';
+                ctx.fillRect(x+4, y+4, SIZE-8, SIZE-8);
+            } else if (val === 3) {
+                ctx.fillStyle = '#f1c40f';
+                ctx.beginPath();
+                ctx.arc(x+8, y+8, 5, 0, Math.PI*2);
+                ctx.fill();
+            }
+            ctx.strokeStyle = 'rgba(255,255,255,0.05)';
+            ctx.lineWidth = 0.5;
+            ctx.strokeRect(x, y, SIZE, SIZE);
+        }
+    }
+}
+
+// ---- 键盘事件 ----
+document.addEventListener('keydown', (e) => {
+    const key = e.key;
+    if (key === 'd' || key === 'D') { Game.player_x_T = true; Game.player_direction = 'right'; e.preventDefault(); }
+    if (key === 'a' || key === 'A') { Game.player_x_F = true; Game.player_direction = 'left'; e.preventDefault(); }
+    if (key === 'w' || key === 'W') { Game.player_y_T = true; Game.player_direction = 'forward'; e.preventDefault(); }
+    if (key === 's' || key === 'S') { Game.player_y_F = true; Game.player_direction = 'back'; e.preventDefault(); }
+    if (key === ' ') {
+        const gx = Math.floor(Game.player_x / SIZE);
+        const gy = Math.floor(Game.player_y / SIZE);
+        Game.bullet.push(new Bullet(gx, gy, Game.player_direction, 'player'));
+        console.log('hello');
+        e.preventDefault();
+    }
+});
+document.addEventListener('keyup', (e) => {
+    const key = e.key;
+    if (key === 'd' || key === 'D') { Game.player_x_T = false; e.preventDefault(); }
+    if (key === 'a' || key === 'A') { Game.player_x_F = false; e.preventDefault(); }
+    if (key === 'w' || key === 'W') { Game.player_y_T = false; e.preventDefault(); }
+    if (key === 's' || key === 'S') { Game.player_y_F = false; e.preventDefault(); }
+    if (key === ' ') { e.preventDefault(); }
+});
+
+// ---- 玩家移动 ----
+function player_moving() {
+    if (Game.player_x_T && Math.floor(Game.player_x / SIZE) + 1 <= 16) {
+        Game.player_x += Game.player_speed;
+    }
+    if (Game.player_x_F && Math.floor(Game.player_x / SIZE) - 1 >= 0) {
+        Game.player_x -= Game.player_speed;
+    }
+    if (Game.player_y_T && Math.floor(Game.player_y / SIZE) - 1 >= 0) {
+        Game.player_y -= Game.player_speed;
+    }
+    if (Game.player_y_F && Math.floor(Game.player_y / SIZE) + 1 <= 19) {
+        Game.player_y += Game.player_speed;
+    }
+}
+
+// ---- 玩家绘制 ----
+function player() {
+    const gx = Math.floor(Game.player_x / SIZE);
+    const gy = Math.floor(Game.player_y / SIZE);
+    // 清除旧位置
+    for (let r = 0; r < 3; r++) {
+        for (let c = 0; c < 3; c++) {
+            const wy = r + Game.tank_old_y;
+            const wx = c + Game.tank_old_x;
+            if (wy >= 0 && wy < ROWS && wx >= 0 && wx < COLS && Game.World_list[wy][wx] === 1) {
+                Game.World_list[wy][wx] = 0;
+            }
+        }
+    }
+    // 选择模型
+    let model;
+    if (Game.player_direction === 'forward') model = Game.tank_model_forward;
+    else if (Game.player_direction === 'left') model = Game.tank_model_left;
+    else if (Game.player_direction === 'right') model = Game.tank_model_right;
+    else if (Game.player_direction === 'back') model = Game.tank_model_back;
+    else model = Game.tank_model_forward;
+    // 绘制新位置
+    for (let r = 0; r < 3; r++) {
+        for (let c = 0; c < 3; c++) {
+            const val = model[r][c];
+            if (val !== 0) {
+                const wy = gy + r;
+                const wx = gx + c;
+                if (wy >= 0 && wy < ROWS && wx >= 0 && wx < COLS) {
+                    Game.World_list[wy][wx] = val;
+                }
+            }
+        }
+    }
+    Game.tank_old_x = gx;
+    Game.tank_old_y = gy;
+}
+
+// ---- Bullet类 ----
+class Bullet {
+    constructor(x, y, direction, type) {
+        this.x = x;
+        this.y = y;
+        this.direction = direction;
+        this.bullet_y = 0;
+        this.bullet_x = 0;
+        this.type = type;
+        this.exist = true;
+        this.now_bullet_x = 0;
+        this.now_bullet_y = 0;
+        if (this.direction === 'forward') { this.x += 1; this.y -= 1; }
+        if (this.direction === 'left') { this.y += 1; this.x -= 1; }
+        if (this.direction === 'right') { this.x += 3; this.y += 1; }
+        if (this.direction === 'back') { this.x += 1; this.y += 3; }
+    }
+
+    paintingAndmove() {
+        if (!this.exist) return;
+        this.now_bullet_x = this.x + this.bullet_x;
+        this.now_bullet_y = this.y + this.bullet_y;
+
+        // 子弹互撞
+        for (let other of Game.bullet) {
+            if (other === this || !other.exist) continue;
+            if (other.now_bullet_x === this.now_bullet_x && other.now_bullet_y === this.now_bullet_y) {
+                if (other.type !== this.type) {
+                    other.exist = false;
+                    this.exist = false;
+                    const wy = this.now_bullet_y;
+                    const wx = this.now_bullet_x;
+                    if (wy >= 0 && wy < ROWS && wx >= 0 && wx < COLS && Game.World_list[wy][wx] === 3) {
+                        Game.World_list[wy][wx] = 0;
+                    }
+                    return;
+                }
+            }
+        }
+
+        const gx = this.x + this.bullet_x;
+        const gy = this.y + this.bullet_y;
+
+        if (gx >= 0 && gx < COLS && gy >= 0 && gy < ROWS) {
+            // 移动
+            if (this.direction === 'forward') {
+                if (gy + 1 < ROWS && Game.World_list[gy + 1] && Game.World_list[gy + 1][gx] !== 1 && Game.World_list[gy + 1][gx] !== 2) {
+                    if (Game.World_list[gy + 1][gx] === 3) Game.World_list[gy + 1][gx] = 0;
+                }
+                if (Game.World_list[gy] && Game.World_list[gy][gx] !== 1 && Game.World_list[gy][gx] !== 2) {
+                    Game.World_list[gy][gx] = 3;
+                }
+                this.bullet_y -= 1;
+            }
+            if (this.direction === 'back') {
+                if (gy - 1 >= 0 && Game.World_list[gy - 1] && Game.World_list[gy - 1][gx] !== 1 && Game.World_list[gy - 1][gx] !== 2) {
+                    if (Game.World_list[gy - 1][gx] === 3) Game.World_list[gy - 1][gx] = 0;
+                }
+                if (Game.World_list[gy] && Game.World_list[gy][gx] !== 1 && Game.World_list[gy][gx] !== 2) {
+                    Game.World_list[gy][gx] = 3;
+                }
+                this.bullet_y += 1;
+            }
+            if (this.direction === 'right') {
+                if (gx - 1 >= 0 && Game.World_list[gy] && Game.World_list[gy][gx - 1] !== 1 && Game.World_list[gy][gx - 1] !== 2) {
+                    if (Game.World_list[gy][gx - 1] === 3) Game.World_list[gy][gx - 1] = 0;
+                }
+                if (Game.World_list[gy] && Game.World_list[gy][gx] !== 1 && Game.World_list[gy][gx] !== 2) {
+                    Game.World_list[gy][gx] = 3;
+                }
+                this.bullet_x += 1;
+            }
+            if (this.direction === 'left') {
+                if (gx + 1 < COLS && Game.World_list[gy] && Game.World_list[gy][gx + 1] !== 1 && Game.World_list[gy][gx + 1] !== 2) {
+                    if (Game.World_list[gy][gx + 1] === 3) Game.World_list[gy][gx + 1] = 0;
+                }
+                if (Game.World_list[gy] && Game.World_list[gy][gx] !== 1 && Game.World_list[gy][gx] !== 2) {
+                    Game.World_list[gy][gx] = 3;
+                }
+                this.bullet_x -= 1;
+            }
+        } else {
+            // 超出边界
+            if (this.direction === 'forward' && gy + 1 >= 0 && gy + 1 < ROWS) {
+                if (Game.World_list[gy + 1] && Game.World_list[gy + 1][gx] === 3) Game.World_list[gy + 1][gx] = 0;
+            }
+            if (this.direction === 'back' && gy - 1 >= 0 && gy - 1 < ROWS) {
+                if (Game.World_list[gy - 1] && Game.World_list[gy - 1][gx] === 3) Game.World_list[gy - 1][gx] = 0;
+            }
+            if (this.direction === 'right' && gx - 1 >= 0 && gx - 1 < COLS) {
+                if (Game.World_list[gy] && Game.World_list[gy][gx - 1] === 3) Game.World_list[gy][gx - 1] = 0;
+            }
+            if (this.direction === 'left' && gx + 1 >= 0 && gx + 1 < COLS) {
+                if (Game.World_list[gy] && Game.World_list[gy][gx + 1] === 3) Game.World_list[gy][gx + 1] = 0;
+            }
+            this.exist = false;
+        }
+    }
+
+    interaction() {
+        if (!this.exist) return;
+        this.now_bullet_x = this.x + this.bullet_x;
+        this.now_bullet_y = this.y + this.bullet_y;
+        const gx = this.now_bullet_x;
+        const gy = this.now_bullet_y;
+
+        if (gx < 0 || gx >= COLS || gy < 0 || gy >= ROWS) {
+            this.exist = false;
+            return;
+        }
+
+        // 玩家子弹击中敌人
+        if (this.type === 'player' && Game.World_list[gy][gx] === 2) {
+            for (let i = Game.enemy.length - 1; i >= 0; i--) {
+                const e = Game.enemy[i];
+                const egx = Math.floor(e.x / SIZE);
+                const egy = Math.floor(e.y / SIZE);
+                for (let r = 0; r < 3; r++) {
+                    for (let c = 0; c < 3; c++) {
+                        const tx = egx + c;
+                        const ty = egy + r;
+                        if (tx === gx && ty === gy) {
+                            Game.enemy.splice(i, 1);
+                            this.exist = false;
+                            for (let rr = 0; rr < ROWS; rr++) {
+                                for (let cc = 0; cc < COLS; cc++) {
+                                    if (Game.World_list[rr][cc] === 2 || Game.World_list[rr][cc] === 3) {
+                                        Game.World_list[rr][cc] = 0;
+                                    }
+                                }
+                            }
+                            return;
+                        }
+                    }
+                }
+            }
+        }
+
+        // 敌人子弹击中玩家
+        if (this.type === 'enemy' && Game.World_list[gy][gx] === 1) {
+            Game.player_health -= 1;
+            this.exist = false;
+            if (Game.World_list[gy][gx] === 3) Game.World_list[gy][gx] = 0;
+            updateUI();
+            if (Game.player_health <= 0) {
+                alert('💀 游戏结束！刷新页面重玩');
+                Game.player_health = 3;
+                initGame();
+            }
+        }
+    }
+}
+
+// ---- Enemy类 ----
+class Enemy {
+    constructor(x, y) {
+        this.x = x;
+        this.y = y;
+        this.direction = 'right';
+        this.tank_old_x = 0;
+        this.tank_old_y = 0;
+        this.doing_exist = false;
+        this.walking_exist = false;
+        this.walking_number = 0;
+        this.walking_count = 0;
+        this.speed = 4;
+    }
+
+    RANDOM() {
+        if (!this.doing_exist) {
+            const dirs = ['forward', 'left', 'right', 'back'];
+            this.direction = dirs[Math.floor(Math.random() * 4)];
+            this.walking_exist = true;
+            this.walking_number = Math.floor(Math.random() * 7) + 1;
+            this.doing_exist = true;
+        }
+    }
+
+    painting() {
+        const gx = Math.floor(this.x / SIZE);
+        const gy = Math.floor(this.y / SIZE);
+        // 清除旧位置
+        for (let r = 0; r < 3; r++) {
+            for (let c = 0; c < 3; c++) {
+                const wy = r + this.tank_old_y;
+                const wx = c + this.tank_old_x;
+                if (wy >= 0 && wy < ROWS && wx >= 0 && wx < COLS && Game.World_list[wy][wx] === 2) {
+                    Game.World_list[wy][wx] = 0;
+                }
+            }
+        }
+        // 选择模型
+        let model;
+        if (this.direction === 'forward') model = Game.enemy_tank_model_forward;
+        else if (this.direction === 'left') model = Game.enemy_tank_model_left;
+        else if (this.direction === 'right') model = Game.enemy_tank_model_right;
+        else if (this.direction === 'back') model = Game.enemy_tank_model_back;
+        else model = Game.enemy_tank_model_forward;
+        // 绘制
+        for (let r = 0; r < 3; r++) {
+            for (let c = 0; c < 3; c++) {
+                const val = model[r][c];
+                if (val !== 0) {
+                    const wy = gy + r;
+                    const wx = gx + c;
+                    if (wy >= 0 && wy < ROWS && wx >= 0 && wx < COLS && Game.World_list[wy][wx] !== 1) {
+                        Game.World_list[wy][wx] = val;
+                    }
+                }
+            }
+        }
+        this.tank_old_x = gx;
+        this.tank_old_y = gy;
+    }
+
+    Moving() {
+        if (this.walking_exist && this.walking_number !== 0) {
+            if (this.walking_count < this.walking_number) {
+                let moved = false;
+                if (this.direction === 'forward' && Math.floor(this.y / SIZE) - 1 >= 0) {
+                    this.y -= this.speed;
+                    this.walking_count++;
+                    moved = true;
+                } else if (this.direction === 'back' && Math.floor(this.y / SIZE) + 1 <= 19) {
+                    this.y += this.speed;
+                    this.walking_count++;
+                    moved = true;
+                } else if (this.direction === 'left' && Math.floor(this.x / SIZE) - 1 >= 0) {
+                    this.x -= this.speed;
+                    this.walking_count++;
+                    moved = true;
+                } else if (this.direction === 'right' && Math.floor(this.x / SIZE) + 1 <= 16) {
+                    this.x += this.speed;
+                    this.walking_count++;
+                    moved = true;
+                }
+                if (!moved) {
+                    this.walking_exist = false;
+                    this.doing_exist = false;
+                    this.walking_count = 0;
+                }
+            } else {
+                this.walking_exist = false;
+                this.doing_exist = false;
+                this.walking_count = 0;
+            }
+        }
+    }
+
+    Attack() {
+        if (Math.random() < 0.08) {
+            const gx = Math.floor(this.x / SIZE);
+            const gy = Math.floor(this.y / SIZE);
+            Game.bullet.push(new Bullet(gx, gy, this.direction, 'enemy'));
+        }
+    }
+}
+
+// ---- Painting ----
+function Painting() {
+    if (Game.enemy.length > 0) {
+        for (let e of Game.enemy) {
+            e.RANDOM();
+            e.Moving();
+            e.painting();
+            e.Attack();
+        }
+    }
+    if (Game.bullet.length > 0) {
+        for (let b of Game.bullet.slice()) {
+            b.paintingAndmove();
+            b.interaction();
+            if (!b.exist) {
+                const idx = Game.bullet.indexOf(b);
+                if (idx !== -1) Game.bullet.splice(idx, 1);
+            }
+        }
+    }
+}
+
+// ---- UI更新 ----
+function updateUI() {
+    healthDisplay.textContent = '❤️ ' + Game.player_health;
+    levelDisplay.textContent = '等级 ' + Game.level;
+    enemyDisplay.textContent = '👾 ' + Game.enemy.length;
+}
+
+// ---- 初始化 ----
+function initGame() {
+    // 清空世界
+    for (let r = 0; r < ROWS; r++) {
+        for (let c = 0; c < COLS; c++) {
+            Game.World_list[r][c] = 0;
+        }
+    }
+    // 重置玩家
+    Game.player_x = 32;
+    Game.player_y = 288;
+    Game.tank_old_x = Math.floor(Game.player_x / SIZE);
+    Game.tank_old_y = Math.floor(Game.player_y / SIZE);
+    Game.player_direction = 'forward';
+    Game.player_health = 3;
+    // 清空子弹和敌人
+    Game.bullet = [];
+    Game.enemy = [];
+    // 生成敌人
+    Game.enemy.push(new Enemy(64, 64));
+    Game.enemy.push(new Enemy(128, 64));
+    Game.enemy.push(new Enemy(192, 64));
+    Game.enemy.push(new Enemy(64, 128));
+    Game.enemy.push(new Enemy(192, 128));
+    Game.level = 1;
+    updateUI();
+}
+
+// ---- 主循环 ----
+function All_things() {
+    player_moving();
+    player();
+    Painting();
+    rendering();
+    // 检查是否全灭敌人，生成新一波
+    if (Game.enemy.length === 0) {
+        Game.level++;
+        const count = Math.min(5 + Game.level, 12);
+        for (let i = 0; i < count; i++) {
+            let ex = 2 + Math.floor(Math.random() * 14) * SIZE;
+            let ey = 1 + Math.floor(Math.random() * 6) * SIZE;
+            Game.enemy.push(new Enemy(ex, ey));
+        }
+        // 清除残留
+        for (let r = 0; r < ROWS; r++) {
+            for (let c = 0; c < COLS; c++) {
+                if (Game.World_list[r][c] === 2) Game.World_list[r][c] = 0;
+            }
+        }
+        updateUI();
+    }
+    updateUI();
+}
+
+function loop() {
+    All_things();
+    setTimeout(() => requestAnimationFrame(loop), 1000 / FPS);
+}
+
+// ---- 启动 ----
+initGame();
+loop();
+</script>
+</body>
+</html>
